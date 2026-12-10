@@ -5,7 +5,6 @@
  */
 function canSubmit(actor, team, membership) {
   if (!actor || !team || !membership) return false;
-  if (membership.role === 'teacher' || membership.role === 'admin') return true;
   return membership.role === 'student' && team.leaderId === actor.id;
 }
 

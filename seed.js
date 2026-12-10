@@ -42,7 +42,8 @@ store.reset(() => {
     courseId: course.id, title: '校园二手交易平台',
     description: '面向校内学生的二手交易 Web 应用，按三个迭代分阶段交付。',
     requirements: ['用户注册与登录', '商品发布与检索', '订单与模拟支付', '后台管理与统计'],
-    status: 'published', startDate: date(-45), dueDate: date(28),
+    status: 'published', startDate: date(-45),
+    dueDate: date(Number(process.env.CP_SEED_PROJECT_END_DAYS || 28)),
     teamMin: 3, teamMax: 5,
     weights: { peer: 20, ta: 20, teacher: 60 },
     rubric: [
@@ -156,15 +157,6 @@ store.reset(() => {
     });
   });
 
-  [0, 1].forEach((ti) => {
-    store.insert('teacherGrades', {
-      projectId: project.id, teamId: teams[ti].id,
-      scores: [{ rubricId: 'r1', score: 9 }, { rubricId: 'r2', score: 9 }, { rubricId: 'r3', score: 8 }, { rubricId: 'r4', score: 9 }],
-      total: 88.5, comment: '功能完整，建议补充异常流程说明。',
-      graderId: teacher.id, gradedAt: iso(-2)
-    });
-  });
-
   const t1 = teams[0];
   store.insert('submissions', {
     teamId: t1.id, iterationId: it2.id, projectId: project.id,
@@ -172,7 +164,7 @@ store.reset(() => {
     repoUrl: 'https://github.com/team6/project1', attachmentUrl: '',
     version: 1, status: 'submitted', submittedById: t1.leaderId, submittedAt: iso(-1, 21)
   });
-  store.insert('teamIterations', { teamId: t1.id, iterationId: it2.id, status: 'in_progress', note: '支付模块开发中' });
+  store.insert('teamIterations', { teamId: t1.id, iterationId: it2.id, status: 'done', note: '迭代2已提交' });
   teams.slice(1).forEach((t) => store.insert('teamIterations', { teamId: t.id, iterationId: it2.id, status: 'in_progress', note: '' }));
 
   act.notify([t1.leaderId], { type: 'review', title: '有 3 份互评任务待完成', body: '截止 2026-11-12', courseId: course.id, projectId: project.id });

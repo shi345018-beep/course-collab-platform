@@ -3,12 +3,14 @@ const repo = require('./repository');
 const policy = require('./policy');
 const courses = require('../courses/service');
 const grading = require('../../domain/grading');
+const lifecycle = require('../../domain/project-lifecycle');
 const audit = require('../../infra/audit');
 const { need } = require('../../shared/errors');
 
 function computeGrades(projectId) {
   const project = repo.findProject(projectId);
   need(project, 404, '项目不存在');
+  const projectEnded = lifecycle.hasEnded(project);
   const weights = grading.normalizeWeights(project.weights);
   const teams = repo.listTeams(projectId);
 
@@ -38,25 +40,25 @@ function computeGrades(projectId) {
     const checks = repo.listChecks(team.id).filter(function (c) { return typeof c.score === 'number'; });
     const taScore = checks.length ? grading.round(grading.average(checks.map(function (c) { return c.score; })), 1) : null;
 
-    const teacherRecord = repo.latestTeacherGrade(projectId, team.id);
+    const teacherRecord = projectEnded ? repo.latestTeacherGrade(projectId, team.id) : null;
     const teacherScore = teacherRecord ? teacherRecord.total : null;
 
     const contribution = grading.contributionFactors(
       members, repo.listInternalReviews(team.id), project.factorRange
     );
 
-    const total = grading.weightedTotal([
+    const total = projectEnded ? grading.weightedTotal([
       { score: peerScore, weight: weights.peer },
       { score: taScore, weight: weights.ta },
       { score: teacherScore, weight: weights.teacher }
-    ]);
+    ]) : null;
 
     const missing = [];
     if (peerScore === null) missing.push('同伴互评');
     if (taScore === null) missing.push('助教过程检查');
     if (teacherScore === null) missing.push('教师终评');
 
-    const published = repo.findGrade(projectId, team.id);
+    const published = projectEnded ? repo.findGrade(projectId, team.id) : null;
     const memberRows = members.map(function (m) {
       const c = contribution.factors.get(m.userId) || { factor: 1, rawScore: null, reviewsReceived: 0 };
       return {
@@ -88,7 +90,7 @@ function computeGrades(projectId) {
       weights: weights,
       total: total,
       missing: missing,
-      complete: missing.length === 0,
+      complete: projectEnded && missing.length === 0,
       published: !!(published && published.published),
       publishedAt: published ? published.publishedAt : null,
       frozen: !!(published && published.frozen),
@@ -107,7 +109,13 @@ function computeGrades(projectId) {
 
   const scored = rows.filter(function (r) { return r.total !== null; }).map(function (r) { return r.total; });
   return {
-    project: { id: project.id, title: project.title, courseId: project.courseId },
+    project: {
+      id: project.id,
+      title: project.title,
+      courseId: project.courseId,
+      dueDate: project.dueDate,
+      ended: projectEnded
+    },
     weights: weights,
     teams: rows,
     stats: {
@@ -126,7 +134,7 @@ function summary(actor, projectId) {
   const project = repo.findProject(projectId);
   need(project, 404, '项目不存在');
   const membership = courses.membershipOf(actor.id, project.courseId);
-  need(policy.canView(membership), 403, '你不是该课程成员');
+  need(policy.canViewSummary(membership), 403, '只有教师或助教可以查看全组成绩汇总');
   return computeGrades(projectId);
 }
 
@@ -135,6 +143,7 @@ function teacherGrade(actor, projectId, input) {
   need(project, 404, '项目不存在');
   const membership = courses.membershipOf(actor.id, project.courseId);
   need(policy.canGrade(membership), 403, '只有教师可以终评');
+  need(lifecycle.hasEnded(project), 400, '项目尚未结束，暂不能终评');
   const team = repo.listTeams(projectId).filter(function (t) { return t.id === input.teamId; })[0];
   need(team, 404, '小组不存在');
   const total = grading.scoreAgainstRubric(project.rubric, input.scores);
@@ -161,6 +170,7 @@ function publish(actor, projectId) {
   need(project, 404, '项目不存在');
   const membership = courses.membershipOf(actor.id, project.courseId);
   need(policy.canGrade(membership), 403, '只有教师可以发布成绩');
+  need(lifecycle.hasEnded(project), 400, '项目尚未结束，暂不能发布成绩');
   const data = computeGrades(projectId);
   need(data.teams.some(function (t) { return t.total !== null; }), 400, '暂无可用成绩');
 
@@ -193,6 +203,7 @@ function exportCsv(actor, projectId) {
   need(project, 404, '项目不存在');
   const membership = courses.membershipOf(actor.id, project.courseId);
   need(policy.canExport(membership), 403, '无权导出成绩');
+  need(lifecycle.hasEnded(project), 400, '项目尚未结束，暂不能导出最终成绩');
   const data = computeGrades(projectId);
   const head = ['学号', '姓名', '队伍', '队内角色', '同伴互评分', '助教过程分', '教师评分', '团队总分', '贡献系数', '个人最终分', '成绩状态', '备注'];
   const rows = [];
@@ -240,7 +251,7 @@ function myGrades(actor) {
     seen.add(team.projectId);
     const data = computeGrades(team.projectId);
     const row = data.teams.filter(function (t) { return t.teamId === team.id; })[0];
-    if (!row) return;
+    if (!row || !row.published) return;
     const mine = row.members.filter(function (m) { return m.userId === actor.id; })[0];
     out.push({
       projectId: team.projectId,
@@ -303,7 +314,10 @@ function listAppeals(actor, projectId) {
   }
   return list.map(function (a) {
     const team = repo.listTeams(projectId).filter(function (t) { return t.id === a.teamId; })[0];
-    return Object.assign({}, a, { teamName: team ? team.name : a.teamId });
+    return Object.assign({}, a, {
+      teamName: team ? team.name : a.teamId,
+      studentName: repo.userBrief(a.studentId).name
+    });
   });
 }
 
@@ -322,12 +336,28 @@ function resolveAppeal(actor, appealId, input) {
     resolvedBy: actor.id
   });
   const grade = repo.findGrade(appeal.projectId, appeal.teamId);
-  if (grade) repo.updateGrade(grade.id, { frozen: false });
+  if (grade) {
+    repo.updateGrade(grade.id, input.decision === 'adjust'
+      ? { frozen: false, published: false }
+      : { frozen: false });
+  }
   audit.log({
     courseId: project.courseId, projectId: project.id, teamId: appeal.teamId,
     actorId: actor.id, action: 'grade_publish',
     detail: input.decision === 'adjust' ? '申诉调整为重新评分' : '申诉维持原成绩'
   });
+  if (input.decision === 'adjust' && grade) {
+    const team = repo.listTeams(project.id).filter(function (t) { return t.id === appeal.teamId; })[0];
+    if (team) {
+      audit.notify(repo.listMembers(team.id).map(function (m) { return m.userId; }), {
+        type: 'grade',
+        title: '成绩申诉已受理，正在重新评分',
+        body: project.title + ' · ' + team.name,
+        courseId: project.courseId,
+        projectId: project.id
+      });
+    }
+  }
   repo.save();
   return { ok: true };
 }

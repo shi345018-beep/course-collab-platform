@@ -119,18 +119,55 @@ async function main() {
   check('学生不能创建课程', await expectStatus('POST', '/api/courses', { code: 'X', name: '越权' }, s1.token, 403));
 
   const project = await api('POST', '/api/projects', {
-    courseId: course.id, title: '功能验收项目', teamMin: 2, teamMax: 5
+    courseId: course.id, title: '功能验收项目',
+    startDate: '2025-01-01', dueDate: '2025-12-31',
+    teamMin: 2, teamMax: 5
   }, teacher.token);
   check('创建项目任务（草稿）', project.status === 'draft');
+  check('拒绝最少人数大于最多人数', await expectStatus('POST', '/api/projects', {
+    courseId: course.id, title: '非法人数项目', teamMin: 5, teamMax: 3
+  }, teacher.token, 400));
+  check('拒绝开始日期晚于截止日期', await expectStatus('POST', '/api/projects', {
+    courseId: course.id, title: '非法日期项目',
+    startDate: '2027-03-01', dueDate: '2027-02-01'
+  }, teacher.token, 400));
+  check('草稿项目不允许学生创建小组', [400, 403].indexOf((await request(
+    'POST', '/api/projects/' + project.id + '/teams', { name: '越权小组' }, s1.token
+  )).status) >= 0);
   check('无迭代不能发布', await expectStatus('POST', '/api/projects/' + project.id + '/publish', {}, teacher.token, 400));
+  check('拒绝倒置的迭代时间', await expectStatus('POST', '/api/projects/' + project.id + '/iterations', {
+    name: '非法迭代', startDate: new Date().toISOString(),
+    dueDate: new Date(Date.now() - 86400000).toISOString()
+  }, teacher.token, 400));
   const iteration = await api('POST', '/api/projects/' + project.id + '/iterations', {
     name: '迭代 1', dueDate: new Date(Date.now() + 5 * 86400000).toISOString()
   }, teacher.token);
   const published = await api('POST', '/api/projects/' + project.id + '/publish', {}, teacher.token);
   check('发布项目任务', published.status === 'published' && published.iterationCount === 1);
+  const activeProject = await api('POST', '/api/projects', {
+    courseId: course.id, title: '未结束项目',
+    startDate: new Date().toISOString().slice(0, 10),
+    dueDate: new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10),
+    teamMin: 2, teamMax: 5
+  }, teacher.token);
+  await api('POST', '/api/projects/' + activeProject.id + '/iterations', {
+    name: '进行中迭代', dueDate: new Date(Date.now() + 5 * 86400000).toISOString()
+  }, teacher.token);
+  await api('POST', '/api/projects/' + activeProject.id + '/publish', {}, teacher.token);
+  const activeTeam = await api('POST', '/api/projects/' + activeProject.id + '/teams', { name: '进行中小组' }, s1.token);
+  check('项目未结束不能终评', await expectStatus('POST', '/api/projects/' + activeProject.id + '/teacher-grade', {
+    teamId: activeTeam.id,
+    scores: [{ rubricId: 'r1', score: 9 }, { rubricId: 'r2', score: 9 }, { rubricId: 'r3', score: 9 }, { rubricId: 'r4', score: 9 }]
+  }, teacher.token, 400));
+  check('项目未结束不能发布成绩', await expectStatus(
+    'POST', '/api/projects/' + activeProject.id + '/grades/publish', {}, teacher.token, 400
+  ));
 
   console.log('\n[2] 组队与进度');
   const teamA = await api('POST', '/api/projects/' + project.id + '/teams', { name: 'A 组' }, s1.token);
+  check('未达到人数下限不能正式提交', await expectStatus('POST', '/api/submissions', {
+    teamId: teamA.id, iterationId: iteration.id, title: '单人提交'
+  }, s1.token, 400));
   await api('POST', '/api/teams/' + teamA.id + '/join', {}, s2.token);
   await api('POST', '/api/teams/' + teamA.id + '/join', {}, s3.token);
   const teamB = await api('POST', '/api/projects/' + project.id + '/teams', { name: 'B 组' }, s4.token);
@@ -142,8 +179,14 @@ async function main() {
     iterationId: iteration.id, status: 'in_progress', note: '功能测试'
   }, s1.token);
   check('更新迭代进度', progressed.iterations[0].status === 'in_progress');
+  check('未提交成果不能手动标记完成', await expectStatus('POST', '/api/teams/' + teamA.id + '/progress', {
+    iterationId: iteration.id, status: 'done', note: '提前完成'
+  }, s1.token, 400));
 
   console.log('\n[3] 成果提交与版本');
+  check('教师不能代替组长正式提交', await expectStatus('POST', '/api/submissions', {
+    teamId: teamA.id, iterationId: iteration.id, title: '教师代交'
+  }, teacher.token, 403));
   const sub1 = await api('POST', '/api/submissions', {
     teamId: teamA.id, iterationId: iteration.id, title: 'A 组成果 v1', summary: '第一版'
   }, s1.token);
@@ -151,6 +194,11 @@ async function main() {
     teamId: teamA.id, iterationId: iteration.id, title: 'A 组成果 v2', summary: '第二版'
   }, s1.token);
   check('组长连续提交生成 v1 / v2', sub1.version === 1 && sub2.version === 2);
+  const teamAfterSubmit = await api('GET', '/api/teams/' + teamA.id, null, teacher.token);
+  const completedIteration = teamAfterSubmit.team.iterations.filter(function (item) {
+    return item.id === iteration.id;
+  })[0];
+  check('正式提交后迭代自动标记为已完成', completedIteration && completedIteration.status === 'done');
   check('非组长提交被拒绝', await expectStatus('POST', '/api/submissions', {
     teamId: teamA.id, iterationId: iteration.id, title: '越权提交'
   }, s2.token, 403));
@@ -177,6 +225,9 @@ async function main() {
   await api('POST', '/api/checks', {
     teamId: teamA.id, iterationId: iteration.id, score: 90, findings: '进度正常'
   }, ta.token);
+  check('过程检查分数不能超过 100', await expectStatus('POST', '/api/checks', {
+    teamId: teamA.id, iterationId: iteration.id, score: 101
+  }, ta.token, 400));
   const checks = await api('GET', '/api/checks?teamId=' + teamA.id, null, teacher.token);
   check('助教过程检查已记录', checks.length === 1 && checks[0].score === 90);
   check('学生不能记录检查', await expectStatus('POST', '/api/checks', { teamId: teamA.id, score: 10 }, s1.token, 403));
@@ -192,6 +243,9 @@ async function main() {
   check('教师终评折算为 90', graded.total === 90);
   const publishedGrades = await api('POST', '/api/projects/' + project.id + '/grades/publish', {}, teacher.token);
   check('发布成绩', publishedGrades.published >= 1);
+  check('学生不能读取全组成绩汇总', await expectStatus(
+    'GET', '/api/projects/' + project.id + '/grades', null, s1.token, 403
+  ));
   const mine = await api('GET', '/api/my/grades', null, s1.token);
   const mineRow = mine.filter(function (g) { return g.projectId === project.id; })[0];
   check('学生查看本人成绩', !!mineRow && mineRow.final !== null && mineRow.published === true);
@@ -201,7 +255,23 @@ async function main() {
   }, s1.token);
   check('学生提交申诉', appeal.status === 'submitted');
   const appeals = await api('GET', '/api/projects/' + project.id + '/appeals', null, teacher.token);
-  await api('POST', '/api/appeals/' + appeals[0].id + '/resolve', { decision: 'keep', comment: '核对无误' }, teacher.token);
+  check('申诉列表包含申诉学生姓名', appeals[0] && appeals[0].studentName === '石尚');
+  await api('POST', '/api/appeals/' + appeals[0].id + '/resolve', {
+    decision: 'adjust', comment: '需要重新评分'
+  }, teacher.token);
+  const afterAdjust = await api('GET', '/api/my/grades', null, s1.token);
+  const adjustedRow = afterAdjust.filter(function (g) { return g.projectId === project.id; })[0];
+  check('申诉调整后从学生成绩列表隐藏', !adjustedRow);
+  await api('POST', '/api/projects/' + project.id + '/teacher-grade', {
+    teamId: teamA.id, scores: rubricScores, comment: '申诉复核后重新评分'
+  }, teacher.token);
+  await api('POST', '/api/projects/' + project.id + '/grades/publish', {}, teacher.token);
+  await api('POST', '/api/projects/' + project.id + '/appeals', {
+    reason: '复核结果仍需确认'
+  }, s1.token);
+  const secondAppeals = await api('GET', '/api/projects/' + project.id + '/appeals', null, teacher.token);
+  const pendingAppeal = secondAppeals.filter(function (a) { return a.status === 'submitted'; })[0];
+  await api('POST', '/api/appeals/' + pendingAppeal.id + '/resolve', { decision: 'keep', comment: '核对无误' }, teacher.token);
   const afterResolution = await api('GET', '/api/projects/' + project.id + '/grades', null, teacher.token);
   check('申诉处理后解冻', afterResolution.teams[0].frozen === false);
 
@@ -234,6 +304,25 @@ async function main() {
   const confirmed = await api('POST', '/api/transfers/' + transfer.id + '/confirm', {}, teacher.token);
   check('教师确认后组长变更', confirmed.leaderId === s3.user.id);
   check('学生不能确认移交', await expectStatus('POST', '/api/transfers/' + transfer.id + '/confirm', {}, s2.token, 403));
+
+  console.log('\n[10] 并发提交');
+  const concurrentIteration = await api('POST', '/api/projects/' + project.id + '/iterations', {
+    name: '并发提交迭代', dueDate: new Date(Date.now() + 2 * 86400000).toISOString()
+  }, teacher.token);
+  const concurrentRequests = [];
+  for (let i = 1; i <= 8; i++) {
+    concurrentRequests.push(request('POST', '/api/submissions', {
+      teamId: teamA.id, iterationId: concurrentIteration.id, title: '并发成果 ' + i
+    }, s3.token));
+  }
+  const concurrentResponses = await Promise.all(concurrentRequests);
+  const concurrentVersions = concurrentResponses
+    .filter(function (res) { return res.status === 200 || res.status === 201; })
+    .map(function (res) { return res.json.data.version; });
+  check('并发提交全部成功且版本号不重复',
+    concurrentResponses.every(function (res) { return res.status < 400; }) &&
+    new Set(concurrentVersions).size === 8,
+    'versions=' + concurrentVersions.join(','));
 
   console.log('\n结果：' + passed + ' 通过，' + failed + ' 失败');
   return failed === 0 ? 0 : 1;

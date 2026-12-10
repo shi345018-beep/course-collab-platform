@@ -5,6 +5,7 @@
  */
 const assert = require('assert');
 const grading = require('../src/domain/grading');
+const lifecycle = require('../src/domain/project-lifecycle');
 
 let passed = 0;
 function check(name, fn) {
@@ -65,6 +66,20 @@ check('贡献系数以队内平均为 1', function () {
 
 check('个人分不超过 100', function () {
   assert.strictEqual(grading.personalScore(96, 1.4), 100);
+});
+
+check('日期型项目在截止日当天仍视为进行中', function () {
+  assert.strictEqual(
+    lifecycle.hasEnded({ dueDate: '2026-12-31' }, new Date(2026, 11, 31, 23, 59, 0)),
+    false
+  );
+});
+
+check('日期型项目在截止日次日视为已结束', function () {
+  assert.strictEqual(
+    lifecycle.hasEnded({ dueDate: '2026-12-31' }, new Date(2027, 0, 1, 0, 0, 0)),
+    true
+  );
 });
 
 console.log('\n结果：' + passed + ' 通过，0 失败');

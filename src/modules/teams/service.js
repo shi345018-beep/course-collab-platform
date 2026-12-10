@@ -45,6 +45,7 @@ function list(actor, projectId) {
   const ctx = projectContext(projectId);
   const membership = courses.membershipOf(actor.id, ctx.project.courseId);
   need(membership, 403, '你不是该课程成员');
+  need(membership.role !== 'student' || ctx.project.status === 'published', 403, '项目任务尚未发布');
   return repo.listByProject(projectId).map(function (t) { return view(t, ctx.iterations); });
 }
 
@@ -52,6 +53,7 @@ function create(actor, projectId, input) {
   const ctx = projectContext(projectId);
   const membership = courses.membershipOf(actor.id, ctx.project.courseId);
   need(membership && membership.role === 'student', 403, '只有学生可以创建小组');
+  need(ctx.project.status === 'published', 400, '项目任务尚未发布');
   need(repo.teamsOfUser(actor.id, projectId).length === 0, 400, '你已加入本项目的一个小组');
   const duplicated = repo.listByProject(projectId).some(function (t) { return t.name === input.name; });
   need(!duplicated, 400, '小组名称重复');
@@ -76,6 +78,7 @@ function join(actor, teamId) {
   const ctx = projectContext(team.projectId);
   const membership = courses.membershipOf(actor.id, ctx.project.courseId);
   need(membership && membership.role === 'student', 403, '只有学生可以加入小组');
+  need(ctx.project.status === 'published', 400, '项目任务尚未发布');
   need(repo.teamsOfUser(actor.id, team.projectId).length === 0, 400, '你已加入本项目的小组，每人只能加入一个组');
   const count = repo.countMembers(teamId);
   need(policy.canJoin(membership, team, count, ctx.project.teamMax), 400, '小组人数已达上限或已关闭加入');
@@ -96,6 +99,7 @@ function detail(actor, teamId) {
   const membership = courses.membershipOf(actor.id, ctx.project.courseId);
   const isMember = !!repo.findMember(teamId, actor.id);
   need(policy.canView(membership, isMember), 403, '无权查看其他小组（BR-01）');
+  need(membership.role !== 'student' || ctx.project.status === 'published', 403, '项目任务尚未发布');
   return { team: view(team, ctx.iterations), role: membership.role, isMember: isMember };
 }
 
@@ -106,6 +110,13 @@ function progress(actor, teamId, input) {
   const membership = courses.membershipOf(actor.id, ctx.project.courseId);
   const isMember = !!repo.findMember(teamId, actor.id);
   need(isMember || policy.isStaff(membership), 403, '无权更新该小组进度');
+  need(membership.role !== 'student' || ctx.project.status === 'published', 403, '项目任务尚未发布');
+  if (input.status === 'done') {
+    const submitted = repo.submissionsOfTeam(teamId).some(function (item) {
+      return item.iterationId === input.iterationId;
+    });
+    need(submitted, 400, '该迭代尚无正式提交，不能标记为已完成');
+  }
   repo.upsertProgress(teamId, input.iterationId, input.status, input.note);
   audit.log({ courseId: ctx.project.courseId, projectId: team.projectId, teamId: teamId, actorId: actor.id, action: 'team_progress', detail: input.status });
   repo.save();

@@ -84,10 +84,9 @@ async function boot() {
   await loadNotifications();
   $('#login').classList.add('hidden');
   $('#app').classList.remove('hidden');
-  S.view = 'dashboard';
-  renderAll();
   const viewParam = new URLSearchParams(location.search).get('view');
-  if (viewParam) { S.view = viewParam; renderAll(); }
+  S.view = viewParam || 'dashboard';
+  renderAll();
 }
 
 async function loadNotifications() {
@@ -134,22 +133,27 @@ function go(view) {
 function renderAll() { renderNav(); renderView(); }
 
 /* ------------------------------------------------------------------ 视图 */
+let renderGeneration = 0;
+
 async function renderView() {
+  const generation = ++renderGeneration;
   const el = $('#view');
+  let html = '';
   try {
-    if (S.view === 'dashboard') return (el.innerHTML = await viewDashboard());
-    if (S.view === 'project') return (el.innerHTML = await viewProject());
-    if (S.view === 'teams') return (el.innerHTML = await viewTeams());
-    if (S.view === 'submissions') return (el.innerHTML = await viewSubmissions());
-    if (S.view === 'submit') return (el.innerHTML = await viewSubmit());
-    if (S.view === 'reviews') return (el.innerHTML = await viewReviews());
-    if (S.view === 'grades') return (el.innerHTML = await viewGrades());
-    if (S.view === 'mygrades') return (el.innerHTML = await viewMyGrades());
-    if (S.view === 'checks') return (el.innerHTML = await viewChecks());
-    if (S.view === 'logs') return (el.innerHTML = await viewLogs());
+    if (S.view === 'dashboard') html = await viewDashboard();
+    else if (S.view === 'project') html = await viewProject();
+    else if (S.view === 'teams') html = await viewTeams();
+    else if (S.view === 'submissions') html = await viewSubmissions();
+    else if (S.view === 'submit') html = await viewSubmit();
+    else if (S.view === 'reviews') html = await viewReviews();
+    else if (S.view === 'grades') html = await viewGrades();
+    else if (S.view === 'mygrades') html = await viewMyGrades();
+    else if (S.view === 'checks') html = await viewChecks();
+    else if (S.view === 'logs') html = await viewLogs();
   } catch (e) {
-    el.innerHTML = `<div class="card"><h2>出错了</h2><p>${esc(e.message)}</p></div>`;
+    html = `<div class="card"><h2>出错了</h2><p>${esc(e.message)}</p></div>`;
   }
+  if (generation === renderGeneration) el.innerHTML = html;
 }
 
 async function viewDashboard() {
@@ -185,7 +189,10 @@ async function viewProject() {
   const its = (p.iterations || []).map((i) => `<tr><td>${i.seq}</td><td>${esc(i.name)}</td>
     <td>${esc(i.goal)}</td><td>${fmt(i.dueDate)}</td><td>${esc((i.deliverables || []).join('、'))}</td></tr>`).join('');
   const isTeacher = S.role === 'teacher' || S.user.role === 'admin';
-  return `<h1>项目任务</h1><div class="sub">${esc(p.title)} · ${p.status === 'published' ? badge('已发布', 'ok') : badge('草稿', 'muted')}</div>
+  const projectState = p.status !== 'published'
+    ? badge('草稿', 'muted')
+    : (p.ended ? badge('已结束', 'ok') : badge('进行中', 'info'));
+  return `<h1>项目任务</h1><div class="sub">${esc(p.title)} · ${projectState}</div>
     ${isTeacher ? `<div class="row" style="margin-bottom:12px">
       <button class="btn sm" onclick="openNewProject()">新建项目</button>
       <button class="btn ghost sm" onclick="openAddMember()">添加课程成员</button></div>` : ''}
@@ -229,13 +236,17 @@ async function viewTeams() {
   const rows = teams.map((t) => {
     const mine = (t.members || []).some((m) => m.id === S.user.id);
     const canJoin = role === 'student' && !mine && !S.myTeamId && t.openJoin;
+    const canUpdateProgress = role !== 'student' || mine;
     const prog = (t.iterations || []).map((i) =>
       `${i.seq}.${statusText[i.status] || i.status}${i.overdue ? '（逾期）' : ''}`).join(' ｜ ');
+    const actions = [];
+    if (canJoin) actions.push(`<button class="btn sm" onclick="joinTeam('${t.id}')">加入</button>`);
+    if (canUpdateProgress) actions.push(`<button class="btn ghost sm" onclick="openProgress('${t.id}')">更新进度</button>`);
     return `<tr><td>${esc(t.name)} ${mine ? badge('我的小组', 'info') : ''}</td>
       <td>${t.memberCount} 人</td>
       <td>${esc((t.members || []).map((m) => m.name).join('、'))}</td>
       <td>${esc(prog)}</td>
-      <td>${canJoin ? `<button class="btn sm" onclick="joinTeam('${t.id}')">加入</button>` : '—'}</td></tr>`;
+      <td>${actions.join(' ') || '—'}</td></tr>`;
   }).join('');
   const canCreate = role === 'student' && !S.myTeamId;
   return `<h1>${role === 'student' ? '我的小组' : '小组进度'}</h1>
@@ -284,21 +295,26 @@ async function viewSubmit() {
   const team = await api('/api/teams/' + S.myTeamId);
   const t = team.team;
   const firstOpen = t.iterations.find((i) => new Date(i.dueDate) >= new Date()) || t.iterations[0];
+  S.teamIterations = t.iterations;
   const its = t.iterations.map((i) => `<option value="${i.id}" ${i.id === (firstOpen && firstOpen.id) ? 'selected' : ''}>${i.seq}. ${esc(i.name)}（截止 ${fmt(i.dueDate)}）</option>`).join('');
+  const deliverableText = firstOpen && firstOpen.deliverables && firstOpen.deliverables.length
+    ? firstOpen.deliverables.map((item) => `<li>${esc(item)}</li>`).join('')
+    : '<li>教师尚未列出具体交付物，请根据迭代目标提交成果说明。</li>';
   const subs = await api('/api/submissions?teamId=' + t.id);
   const rows = subs.map((s) => `<tr><td>v${s.version}</td><td>${esc(s.title)}</td><td>${fmt(s.submittedAt)}</td>
     <td>${badge('已提交', 'ok')}</td></tr>`).join('');
   return `<h1>迭代提交</h1><div class="sub">${esc(t.name)} · 仅组长可正式提交（BR-12）</div>
     <div class="card"><h2>正式提交</h2>
-      <label class="f">迭代阶段</label><select id="subIter">${its}</select>
+      <label class="f">迭代阶段</label><select id="subIter" onchange="renderIterationDeliverables()">${its}</select>
+      <div class="note" style="margin-top:10px"><b>本迭代应交付：</b><ul id="subDeliverables" style="margin:6px 0 0 20px">${deliverableText}</ul></div>
       <label class="f">成果标题</label><input id="subTitle" type="text" placeholder="如：迭代2 商品与订单模块">
-      <label class="f">成果说明</label><textarea id="subSummary" placeholder="完成内容、未完成项、已知问题"></textarea>
+      <label class="f">成果说明</label><textarea id="subSummary" placeholder="逐项说明应交付内容、未完成项和已知问题"></textarea>
       <div class="grid c2">
         <div><label class="f">代码仓库链接</label><input id="subRepo" type="text" placeholder="https://github.com/..."></div>
         <div><label class="f">附件链接（可选）</label><input id="subAttach" type="text"></div>
       </div>
       <div class="row" style="margin-top:12px"><button class="btn" onclick="submitWork()">正式提交</button></div>
-      <div class="note">迭代截止后提交会被拒绝（ST-09）；补交须由教师退回后开启（BR-15）。</div>
+      <div class="note">组长正式提交后，本迭代自动判定为已完成；系统不检查提交内容、附件或文件是否合格。</div>
     </div>
     <div class="card"><h2>版本记录</h2>
       ${rows ? `<table><thead><tr><th>版本</th><th>标题</th><th>提交时间</th><th>状态</th></tr></thead><tbody>${rows}</tbody></table>` : '<div class="empty">暂无提交</div>'}
@@ -331,6 +347,7 @@ async function viewReviews() {
 async function viewGrades() {
   const data = await api('/api/projects/' + S.project.id + '/grades');
   const appeals = await api('/api/projects/' + S.project.id + '/appeals');
+  const projectEnded = !!S.project.ended;
   const appealRows = appeals.map((x) => `<tr><td>${esc(x.teamName)}</td><td>${esc(x.studentName)}</td>
     <td style="max-width:300px">${esc(x.reason)}</td><td>${fmt(x.createdAt)}</td>
     <td>${x.status === 'submitted' ? badge('待处理', 'warn') : badge(x.decision === 'adjust' ? '已调整' : '维持原成绩', 'ok')}</td>
@@ -341,8 +358,8 @@ async function viewGrades() {
   const rows = data.teams.map((t) => `<tr><td>${esc(t.teamName)}</td>
     <td>${t.peer.score ?? '—'}</td><td>${t.ta.score ?? '—'}</td><td>${t.teacher.score ?? '—'}</td>
     <td><b>${t.total ?? '—'}</b></td>
-    <td>${t.published ? badge('已发布', 'ok') : t.complete ? badge('待发布', 'warn') : badge('未完整', 'warn')}</td>
-    <td><button class="btn ghost sm" onclick="openTeacherGrade('${t.teamId}','${esc(t.teamName)}')">终评</button></td></tr>`).join('');
+    <td>${!projectEnded ? badge('项目进行中', 'info') : t.published ? badge('已发布', 'ok') : t.complete ? badge('待发布', 'warn') : badge('未完整', 'warn')}</td>
+    <td>${projectEnded ? `<button class="btn ghost sm" onclick="openTeacherGrade('${t.teamId}','${esc(t.teamName)}')">终评</button>` : '<span style="font-size:12px;color:#7b8a9b">结束后可终评</span>'}</td></tr>`).join('');
   return `<h1>评分与成绩</h1><div class="sub">权重 ${data.weights.peer}/${data.weights.ta}/${data.weights.teacher} · 缺项按已有权重重归一化</div>
     <div class="grid c4">
       <div class="stat"><b>${data.stats.average ?? '—'}</b><span>平均团队分</span></div>
@@ -353,10 +370,12 @@ async function viewGrades() {
     <div class="card" style="margin-top:14px"><h2>团队成绩</h2>
       <table><thead><tr><th>小组</th><th>同伴互评</th><th>过程检查</th><th>教师终评</th><th>团队总分</th><th>状态</th><th>操作</th></tr></thead><tbody>${rows}</tbody></table>
       <div class="row" style="margin-top:12px">
-        <button class="btn" onclick="publishGrades()">汇总并发布成绩</button>
-        <button class="btn ghost" onclick="exportCsv()">导出成绩（CSV）</button>
+        <button class="btn" onclick="publishGrades()" ${projectEnded ? '' : 'disabled'}>汇总并发布成绩</button>
+        <button class="btn ghost" onclick="exportCsv()" ${projectEnded ? '' : 'disabled'}>导出成绩（CSV）</button>
       </div>
-      <div class="note">发布后学生可见本人最终分与本组团队分；队友个人分不可见（BR-08）。</div>
+      <div class="note">${projectEnded
+        ? '发布后学生可见本人最终分与本组团队分；队友个人分不可见（BR-08）。'
+        : `项目截止日期为 ${esc(data.project.dueDate)}。进行中仅显示互评和过程检查分，结束后才开放终评、发布和导出。`}</div>
     </div>
     <div class="card"><h2>成绩申诉</h2>
       ${appealRows ? `<table><thead><tr><th>小组</th><th>学生</th><th>理由</th><th>提交时间</th><th>状态</th><th>处理</th></tr></thead><tbody>${appealRows}</tbody></table>`
@@ -427,6 +446,54 @@ async function createTeam() {
     toast('小组已创建'); await reloadProject(); go('teams');
   } catch (e) { toast(e.message); }
 }
+async function openProgress(teamId) {
+  try {
+    const data = await api('/api/teams/' + teamId);
+    window.__progressTeam = data.team;
+    const iterations = data.team.iterations || [];
+    const first = iterations.find((item) => item.status !== 'done') || iterations[0];
+    modal(`<h3>更新迭代进度：${esc(data.team.name)}</h3>
+      <div class="note">平台只展示应交付说明，不校验提交物。正式提交成果后系统自动标记完成；未提交时不能手动选择“已完成”。</div>
+      <label class="f">迭代阶段</label>
+      <select id="progressIter" onchange="syncProgressForm()">
+        ${iterations.map((item) => `<option value="${item.id}" ${first && item.id === first.id ? 'selected' : ''}>${item.seq}. ${esc(item.name)}</option>`).join('')}
+      </select>
+      <label class="f">完成状态</label>
+      <select id="progressStatus">
+        <option value="not_started">未开始</option>
+        <option value="in_progress">进行中</option>
+        <option value="done">已完成</option>
+        <option value="blocked">受阻</option>
+      </select>
+      <label class="f">进度说明</label>
+      <textarea id="progressNote" placeholder="如：需求文档已完成，原型待补充"></textarea>
+      <div class="row" style="margin-top:14px">
+        <button class="btn" onclick="saveProgress('${teamId}')">保存进度</button>
+        <button class="btn ghost" onclick="closeModal()">取消</button>
+      </div>`);
+    syncProgressForm();
+  } catch (e) { toast(e.message); }
+}
+function syncProgressForm() {
+  const iterationId = document.getElementById('progressIter').value;
+  const iteration = (window.__progressTeam.iterations || []).find((item) => item.id === iterationId);
+  document.getElementById('progressStatus').value = iteration ? iteration.status : 'not_started';
+  document.getElementById('progressNote').value = iteration ? (iteration.note || '') : '';
+  const doneOption = document.querySelector('#progressStatus option[value="done"]');
+  if (doneOption) doneOption.disabled = !(iteration && iteration.latest);
+}
+async function saveProgress(teamId) {
+  try {
+    await api('/api/teams/' + teamId + '/progress', { method: 'POST', body: {
+      iterationId: document.getElementById('progressIter').value,
+      status: document.getElementById('progressStatus').value,
+      note: document.getElementById('progressNote').value
+    } });
+    closeModal();
+    toast('迭代进度已更新');
+    go('teams');
+  } catch (e) { toast(e.message); }
+}
 async function submitWork() {
   try {
     await api('/api/submissions', { method: 'POST', body: {
@@ -480,19 +547,34 @@ function openIteration() {
   modal(`<h3>新增迭代阶段</h3>
     <label class="f">名称</label><input id="itName" type="text" placeholder="如：测试与交付">
     <label class="f">目标</label><input id="itGoal" type="text">
+    <label class="f">应交付内容</label><textarea id="itDeliverables" placeholder="每行一项，如：&#10;测试报告&#10;演示视频"></textarea>
     <label class="f">截止时间</label><input id="itDue" type="datetime-local">
     <div class="row" style="margin-top:14px"><button class="btn" onclick="saveIteration()">保存</button>
     <button class="btn ghost" onclick="closeModal()">取消</button></div>`);
 }
 async function saveIteration() {
   try {
+    const deliverables = document.getElementById('itDeliverables').value
+      .split(/[\n,，]/)
+      .map((item) => item.trim())
+      .filter(Boolean);
     await api('/api/projects/' + S.project.id + '/iterations', { method: 'POST', body: {
       name: document.getElementById('itName').value,
       goal: document.getElementById('itGoal').value,
+      deliverables,
       dueDate: new Date(document.getElementById('itDue').value).toISOString()
     } });
     closeModal(); toast('迭代已创建'); await reloadProject(); go('project');
   } catch (e) { toast(e.message); }
+}
+
+function renderIterationDeliverables() {
+  const id = document.getElementById('subIter').value;
+  const iteration = (S.teamIterations || []).find((item) => item.id === id);
+  const list = iteration && iteration.deliverables && iteration.deliverables.length
+    ? iteration.deliverables.map((item) => `<li>${esc(item)}</li>`).join('')
+    : '<li>教师尚未列出具体交付物，请根据迭代目标提交成果说明。</li>';
+  document.getElementById('subDeliverables').innerHTML = list;
 }
 
 function rubricForm(rubric, prefix) {

@@ -3,6 +3,7 @@ const repo = require('./repository');
 const policy = require('./policy');
 const courses = require('../courses/service');
 const audit = require('../../infra/audit');
+const lifecycle = require('../../domain/project-lifecycle');
 const { need } = require('../../shared/errors');
 
 const DEFAULT_RUBRIC = [
@@ -24,7 +25,8 @@ function view(project) {
     iterationCount: iterations.length,
     iterations: iterations,
     teamCount: repo.countTeams(project.id),
-    memberCount: repo.countTeamMembers(project.id)
+    memberCount: repo.countTeamMembers(project.id),
+    ended: lifecycle.hasEnded(project)
   });
 }
 
@@ -41,6 +43,7 @@ function detail(actor, projectId) {
   need(project, 404, '项目不存在');
   const membership = courses.membershipOf(actor.id, project.courseId);
   need(policy.canView(membership), 403, '你不是该课程成员');
+  need(membership.role !== 'student' || project.status === 'published', 403, '项目任务尚未发布');
   return {
     project: view(project),
     role: membership.role,

@@ -7,6 +7,7 @@ function userBrief(id) {
 }
 
 module.exports = {
+  userBrief: userBrief,
   findProject: function (id) { return db.find('projects', id); },
   findTeamById: function (id) { return db.find('teams', id); },
   listTeams: function (projectId) {

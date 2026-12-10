@@ -10,6 +10,11 @@ module.exports = {
       return m.teamId === teamId && m.userId === userId && m.active !== false;
     }).length > 0;
   },
+  countActiveMembers: function (teamId) {
+    return db.where('teamMembers', function (m) {
+      return m.teamId === teamId && m.active !== false;
+    }).length;
+  },
   teamsOfUser: function (userId) {
     return db.where('teamMembers', function (m) {
       return m.userId === userId && m.active !== false;

@@ -283,7 +283,8 @@ async function viewSubmit() {
   if (!S.myTeamId) return '<div class="card"><h2>你还没有加入小组</h2><p>请先在"我的小组"中加入或创建小组。</p></div>';
   const team = await api('/api/teams/' + S.myTeamId);
   const t = team.team;
-  const its = t.iterations.map((i) => `<option value="${i.id}">${i.seq}. ${esc(i.name)}（截止 ${fmt(i.dueDate)}）</option>`).join('');
+  const firstOpen = t.iterations.find((i) => new Date(i.dueDate) >= new Date()) || t.iterations[0];
+  const its = t.iterations.map((i) => `<option value="${i.id}" ${i.id === (firstOpen && firstOpen.id) ? 'selected' : ''}>${i.seq}. ${esc(i.name)}（截止 ${fmt(i.dueDate)}）</option>`).join('');
   const subs = await api('/api/submissions?teamId=' + t.id);
   const rows = subs.map((s) => `<tr><td>v${s.version}</td><td>${esc(s.title)}</td><td>${fmt(s.submittedAt)}</td>
     <td>${badge('已提交', 'ok')}</td></tr>`).join('');

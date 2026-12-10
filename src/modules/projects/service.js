@@ -44,7 +44,8 @@ function detail(actor, projectId) {
   return {
     project: view(project),
     role: membership.role,
-    iterations: repo.listIterations(projectId)
+    iterations: repo.listIterations(projectId),
+    myTeamId: (repo.teamOfUser(projectId, actor.id) || {}).id || null
   };
 }
 

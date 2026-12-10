@@ -20,6 +20,14 @@ module.exports = {
       return m.active !== false && teamIds.indexOf(m.teamId) >= 0;
     }).length;
   },
+  teamOfUser: function (projectId, userId) {
+    const teamIds = db.where('teams', function (t) { return t.projectId === projectId; })
+      .map(function (t) { return t.id; });
+    const membership = db.where('teamMembers', function (m) {
+      return m.userId === userId && m.active !== false && teamIds.indexOf(m.teamId) >= 0;
+    })[0];
+    return membership ? db.find('teams', membership.teamId) : null;
+  },
   create: function (data) { return db.insert('projects', data); },
   update: function (id, patch) { return db.update('projects', id, patch); },
   addIteration: function (data) { return db.insert('iterations', data); },

@@ -135,6 +135,7 @@ async function main() {
   await api('POST', '/api/teams/' + teamA.id + '/join', {}, s3.token);
   const teamB = await api('POST', '/api/projects/' + project.id + '/teams', { name: 'B 组' }, s4.token);
   await api('POST', '/api/teams/' + teamB.id + '/join', {}, s5.token);
+  check('同一学生不能加入两个组', await expectStatus('POST', '/api/teams/' + teamB.id + '/join', {}, s2.token, 400));
   const teamAInfo = await api('GET', '/api/teams/' + teamA.id, null, teacher.token);
   check('组队成功且 A 组 3 人', teamAInfo.team.memberCount === 3);
   const progressed = await api('POST', '/api/teams/' + teamA.id + '/progress', {

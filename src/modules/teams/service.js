@@ -76,6 +76,7 @@ function join(actor, teamId) {
   const ctx = projectContext(team.projectId);
   const membership = courses.membershipOf(actor.id, ctx.project.courseId);
   need(membership && membership.role === 'student', 403, '只有学生可以加入小组');
+  need(repo.teamsOfUser(actor.id, team.projectId).length === 0, 400, '你已加入本项目的小组，每人只能加入一个组');
   const count = repo.countMembers(teamId);
   need(policy.canJoin(membership, team, count, ctx.project.teamMax), 400, '小组人数已达上限或已关闭加入');
   need(!repo.findMember(teamId, actor.id), 400, '你已在该小组');

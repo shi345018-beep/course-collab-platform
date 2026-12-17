@@ -63,12 +63,7 @@ async function login(username) {
 async function main() {
   console.log('准备测试数据目录：' + DATA);
   const seed = spawnSync(process.execPath, ['seed.js'], {
-    cwd: ROOT,
-    env: Object.assign({}, process.env, {
-      CP_DATA_DIR: DATA,
-      CP_SEED_PROJECT_END_DAYS: '-1'
-    }),
-    encoding: 'utf8'
+    cwd: ROOT, env: Object.assign({}, process.env, { CP_DATA_DIR: DATA }), encoding: 'utf8'
   });
   if (seed.status !== 0) throw new Error('seed 失败: ' + seed.stderr);
 

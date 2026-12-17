@@ -120,7 +120,8 @@ async function main() {
 
   const project = await api('POST', '/api/projects', {
     courseId: course.id, title: '功能验收项目',
-    startDate: '2025-01-01', dueDate: '2025-12-31',
+    startDate: new Date().toISOString().slice(0, 10),
+    dueDate: new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10),
     teamMin: 2, teamMax: 5
   }, teacher.token);
   check('创建项目任务（草稿）', project.status === 'draft');
@@ -144,27 +145,13 @@ async function main() {
   }, teacher.token);
   const published = await api('POST', '/api/projects/' + project.id + '/publish', {}, teacher.token);
   check('发布项目任务', published.status === 'published' && published.iterationCount === 1);
-  const activeProject = await api('POST', '/api/projects', {
-    courseId: course.id, title: '未结束项目',
-    startDate: new Date().toISOString().slice(0, 10),
-    dueDate: new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10),
-    teamMin: 2, teamMax: 5
-  }, teacher.token);
-  await api('POST', '/api/projects/' + activeProject.id + '/iterations', {
-    name: '进行中迭代', dueDate: new Date(Date.now() + 5 * 86400000).toISOString()
-  }, teacher.token);
-  await api('POST', '/api/projects/' + activeProject.id + '/publish', {}, teacher.token);
-  const activeTeam = await api('POST', '/api/projects/' + activeProject.id + '/teams', { name: '进行中小组' }, s1.token);
-  check('项目未结束不能终评', await expectStatus('POST', '/api/projects/' + activeProject.id + '/teacher-grade', {
-    teamId: activeTeam.id,
-    scores: [{ rubricId: 'r1', score: 9 }, { rubricId: 'r2', score: 9 }, { rubricId: 'r3', score: 9 }, { rubricId: 'r4', score: 9 }]
-  }, teacher.token, 400));
-  check('项目未结束不能发布成绩', await expectStatus(
-    'POST', '/api/projects/' + activeProject.id + '/grades/publish', {}, teacher.token, 400
-  ));
 
   console.log('\n[2] 组队与进度');
   const teamA = await api('POST', '/api/projects/' + project.id + '/teams', { name: 'A 组' }, s1.token);
+  check('未提交成果不能评分', await expectStatus('POST', '/api/projects/' + project.id + '/teacher-grade', {
+    teamId: teamA.id,
+    scores: [{ rubricId: 'r1', score: 9 }, { rubricId: 'r2', score: 9 }, { rubricId: 'r3', score: 9 }, { rubricId: 'r4', score: 9 }]
+  }, teacher.token, 400));
   check('未达到人数下限不能正式提交', await expectStatus('POST', '/api/submissions', {
     teamId: teamA.id, iterationId: iteration.id, title: '单人提交'
   }, s1.token, 400));

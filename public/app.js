@@ -347,7 +347,7 @@ async function viewReviews() {
 async function viewGrades() {
   const data = await api('/api/projects/' + S.project.id + '/grades');
   const appeals = await api('/api/projects/' + S.project.id + '/appeals');
-  const projectEnded = !!S.project.ended;
+  const teacherGraded = data.teams.filter((team) => team.teacher.score !== null).length;
   const appealRows = appeals.map((x) => `<tr><td>${esc(x.teamName)}</td><td>${esc(x.studentName)}</td>
     <td style="max-width:300px">${esc(x.reason)}</td><td>${fmt(x.createdAt)}</td>
     <td>${x.status === 'submitted' ? badge('待处理', 'warn') : badge(x.decision === 'adjust' ? '已调整' : '维持原成绩', 'ok')}</td>
@@ -358,8 +358,14 @@ async function viewGrades() {
   const rows = data.teams.map((t) => `<tr><td>${esc(t.teamName)}</td>
     <td>${t.peer.score ?? '—'}</td><td>${t.ta.score ?? '—'}</td><td>${t.teacher.score ?? '—'}</td>
     <td><b>${t.total ?? '—'}</b></td>
-    <td>${!projectEnded ? badge('项目进行中', 'info') : t.published ? badge('已发布', 'ok') : t.complete ? badge('待发布', 'warn') : badge('未完整', 'warn')}</td>
-    <td>${projectEnded ? `<button class="btn ghost sm" onclick="openTeacherGrade('${t.teamId}','${esc(t.teamName)}')">终评</button>` : '<span style="font-size:12px;color:#7b8a9b">结束后可终评</span>'}</td></tr>`).join('');
+    <td>${t.published
+      ? badge('已发布', 'ok')
+      : !t.hasSubmission
+        ? badge('等待提交', 'muted')
+        : t.teacher.score === null
+          ? badge('待终评', 'warn')
+          : t.complete ? badge('待发布', 'warn') : badge('未完整', 'warn')}</td>
+    <td>${t.hasSubmission ? `<button class="btn ghost sm" onclick="openTeacherGrade('${t.teamId}','${esc(t.teamName)}')">终评</button>` : '<span style="font-size:12px;color:#7b8a9b">提交后可评分</span>'}</td></tr>`).join('');
   return `<h1>评分与成绩</h1><div class="sub">权重 ${data.weights.peer}/${data.weights.ta}/${data.weights.teacher} · 缺项按已有权重重归一化</div>
     <div class="grid c4">
       <div class="stat"><b>${data.stats.average ?? '—'}</b><span>平均团队分</span></div>
@@ -370,12 +376,10 @@ async function viewGrades() {
     <div class="card" style="margin-top:14px"><h2>团队成绩</h2>
       <table><thead><tr><th>小组</th><th>同伴互评</th><th>过程检查</th><th>教师终评</th><th>团队总分</th><th>状态</th><th>操作</th></tr></thead><tbody>${rows}</tbody></table>
       <div class="row" style="margin-top:12px">
-        <button class="btn" onclick="publishGrades()" ${projectEnded ? '' : 'disabled'}>汇总并发布成绩</button>
-        <button class="btn ghost" onclick="exportCsv()" ${projectEnded ? '' : 'disabled'}>导出成绩（CSV）</button>
+        <button class="btn" onclick="publishGrades()" ${teacherGraded ? '' : 'disabled'}>汇总并发布成绩</button>
+        <button class="btn ghost" onclick="exportCsv()" ${teacherGraded ? '' : 'disabled'}>导出成绩（CSV）</button>
       </div>
-      <div class="note">${projectEnded
-        ? '发布后学生可见本人最终分与本组团队分；队友个人分不可见（BR-08）。'
-        : `项目截止日期为 ${esc(data.project.dueDate)}。进行中仅显示互评和过程检查分，结束后才开放终评、发布和导出。`}</div>
+      <div class="note">各小组正式提交成果后，教师即可为该组评分；未提交的小组显示“等待提交”。发布后学生可见本人最终分与本组团队分。</div>
     </div>
     <div class="card"><h2>成绩申诉</h2>
       ${appealRows ? `<table><thead><tr><th>小组</th><th>学生</th><th>理由</th><th>提交时间</th><th>状态</th><th>处理</th></tr></thead><tbody>${appealRows}</tbody></table>`

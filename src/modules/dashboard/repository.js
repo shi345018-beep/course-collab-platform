@@ -24,6 +24,9 @@ module.exports = {
   hasTeacherGrade: function (teamId) {
     return db.where('teacherGrades', function (g) { return g.teamId === teamId; }).length > 0;
   },
+  hasSubmission: function (teamId) {
+    return db.where('submissions', function (s) { return s.teamId === teamId; }).length > 0;
+  },
   countChecksBy: function (checkerId) {
     return db.where('checks', function (c) { return c.checkerId === checkerId; }).length;
   },

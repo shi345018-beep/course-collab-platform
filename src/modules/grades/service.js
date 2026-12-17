@@ -40,25 +40,25 @@ function computeGrades(projectId) {
     const checks = repo.listChecks(team.id).filter(function (c) { return typeof c.score === 'number'; });
     const taScore = checks.length ? grading.round(grading.average(checks.map(function (c) { return c.score; })), 1) : null;
 
-    const teacherRecord = projectEnded ? repo.latestTeacherGrade(projectId, team.id) : null;
+    const teacherRecord = repo.latestTeacherGrade(projectId, team.id);
     const teacherScore = teacherRecord ? teacherRecord.total : null;
 
     const contribution = grading.contributionFactors(
       members, repo.listInternalReviews(team.id), project.factorRange
     );
 
-    const total = projectEnded ? grading.weightedTotal([
+    const total = grading.weightedTotal([
       { score: peerScore, weight: weights.peer },
       { score: taScore, weight: weights.ta },
       { score: teacherScore, weight: weights.teacher }
-    ]) : null;
+    ]);
 
     const missing = [];
     if (peerScore === null) missing.push('同伴互评');
     if (taScore === null) missing.push('助教过程检查');
     if (teacherScore === null) missing.push('教师终评');
 
-    const published = projectEnded ? repo.findGrade(projectId, team.id) : null;
+    const published = repo.findGrade(projectId, team.id);
     const memberRows = members.map(function (m) {
       const c = contribution.factors.get(m.userId) || { factor: 1, rawScore: null, reviewsReceived: 0 };
       return {
@@ -88,9 +88,10 @@ function computeGrades(projectId) {
       },
       contribution: { average: contribution.average, hasData: contribution.hasData },
       weights: weights,
+      hasSubmission: latest.length > 0,
       total: total,
       missing: missing,
-      complete: projectEnded && missing.length === 0,
+      complete: missing.length === 0,
       published: !!(published && published.published),
       publishedAt: published ? published.publishedAt : null,
       frozen: !!(published && published.frozen),
@@ -107,7 +108,9 @@ function computeGrades(projectId) {
     };
   });
 
-  const scored = rows.filter(function (r) { return r.total !== null; }).map(function (r) { return r.total; });
+  const scored = rows
+    .filter(function (r) { return r.teacher.score !== null && r.total !== null; })
+    .map(function (r) { return r.total; });
   return {
     project: {
       id: project.id,
@@ -143,9 +146,9 @@ function teacherGrade(actor, projectId, input) {
   need(project, 404, '项目不存在');
   const membership = courses.membershipOf(actor.id, project.courseId);
   need(policy.canGrade(membership), 403, '只有教师可以终评');
-  need(lifecycle.hasEnded(project), 400, '项目尚未结束，暂不能终评');
   const team = repo.listTeams(projectId).filter(function (t) { return t.id === input.teamId; })[0];
   need(team, 404, '小组不存在');
+  need(repo.listSubmissions(team.id).length > 0, 400, '该小组尚未提交成果，暂不能评分');
   const total = grading.scoreAgainstRubric(project.rubric, input.scores);
   need(total !== null, 400, '评分不完整');
   const record = repo.insertTeacherGrade({
@@ -170,13 +173,14 @@ function publish(actor, projectId) {
   need(project, 404, '项目不存在');
   const membership = courses.membershipOf(actor.id, project.courseId);
   need(policy.canGrade(membership), 403, '只有教师可以发布成绩');
-  need(lifecycle.hasEnded(project), 400, '项目尚未结束，暂不能发布成绩');
   const data = computeGrades(projectId);
-  need(data.teams.some(function (t) { return t.total !== null; }), 400, '暂无可用成绩');
+  need(data.teams.some(function (t) {
+    return t.hasSubmission && t.teacher.score !== null;
+  }), 400, '暂无教师终评成绩');
 
   let published = 0;
   data.teams.forEach(function (team) {
-    if (team.total === null) return;
+    if (!team.hasSubmission || team.teacher.score === null || team.total === null) return;
     const old = repo.findGrade(projectId, team.teamId);
     repo.upsertGrade({
       projectId: projectId,
@@ -203,8 +207,8 @@ function exportCsv(actor, projectId) {
   need(project, 404, '项目不存在');
   const membership = courses.membershipOf(actor.id, project.courseId);
   need(policy.canExport(membership), 403, '无权导出成绩');
-  need(lifecycle.hasEnded(project), 400, '项目尚未结束，暂不能导出最终成绩');
   const data = computeGrades(projectId);
+  need(data.teams.some(function (team) { return team.teacher.score !== null; }), 400, '暂无教师终评成绩');
   const head = ['学号', '姓名', '队伍', '队内角色', '同伴互评分', '助教过程分', '教师评分', '团队总分', '贡献系数', '个人最终分', '成绩状态', '备注'];
   const rows = [];
   data.teams.forEach(function (team) {

@@ -2,7 +2,6 @@
 const repo = require('./repository');
 const reviews = require('../reviews/service');
 const grades = require('../grades/service');
-const lifecycle = require('../../domain/project-lifecycle');
 
 function build(actor) {
   const memberships = repo.memberships(actor.id);
@@ -18,12 +17,9 @@ function build(actor) {
 
   if (actor.role === 'teacher') {
     const teams = repo.teamsOfProjects(projectIds);
-    const endedProjectIds = projects
-      .filter(function (p) { return lifecycle.hasEnded(p); })
-      .map(function (p) { return p.id; });
     out.teams = teams.length;
     out.pendingGrades = teams.filter(function (t) {
-      return endedProjectIds.indexOf(t.projectId) >= 0 && !repo.hasTeacherGrade(t.id);
+      return repo.hasSubmission(t.id) && !repo.hasTeacherGrade(t.id);
     }).length;
     out.recentLogs = repo.recentLogs(courseIds, []);
   } else if (actor.role === 'ta') {
